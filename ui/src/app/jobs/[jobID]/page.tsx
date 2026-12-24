@@ -1,0 +1,169 @@
+'use client';
+
+import { useState, use } from 'react';
+import { FaChevronLeft } from 'react-icons/fa';
+import { MdDashboard, MdImage, MdShowChart, MdCode, MdExtension, MdNotes } from 'react-icons/md';
+import { Button } from '@headlessui/react';
+import { TopBar, MainContent } from '@/components/layout';
+import useJob from '@/hooks/useJob';
+import SampleImages, { SampleImagesMenu } from '@/components/SampleImages';
+import JobOverview from '@/components/JobOverview';
+import { redirect } from 'next/navigation';
+import JobActionBar from '@/components/JobActionBar';
+import JobConfigViewer from '@/components/JobConfigViewer';
+import JobLossGraph from '@/components/JobLossGraph';
+import JobPlugin from '@/components/JobPlugin';
+import JobNotes from '@/components/JobNotes';
+import { Job } from '@prisma/client';
+import { useJobPlugin } from '@/extensions/jobPlugins';
+
+type PageKey = 'overview' | 'samples' | 'config' | 'loss_log' | 'notes' | 'plugin';
+
+interface Page {
+  name: string;
+  value: PageKey;
+  icon: React.ComponentType<{ className?: string }>;
+  component: React.ComponentType<{ job: Job }>;
+  menuItem?: React.ComponentType<{ job?: Job | null }> | null;
+  mainCss?: string;
+  mainStyle?: React.CSSProperties;
+  jobTypes?: string[]; // if specified, only show this page for these job types
+}
+
+const pages: Page[] = [
+  {
+    name: '概览',
+    value: 'overview',
+    icon: MdDashboard,
+    component: JobOverview,
+    mainCss: 'pt-24',
+  },
+  {
+    name: '采样',
+    value: 'samples',
+    icon: MdImage,
+    component: SampleImages,
+    menuItem: SampleImagesMenu,
+    mainCss: 'pt-24',
+    jobTypes: ['train'],
+  },
+  {
+    name: '损失曲线',
+    value: 'loss_log',
+    icon: MdShowChart,
+    component: JobLossGraph,
+    mainCss: 'pt-24 pb-4',
+    jobTypes: ['train'],
+  },
+  {
+    name: '配置文件',
+    value: 'config',
+    icon: MdCode,
+    component: JobConfigViewer,
+    mainCss: 'pt-[80px] px-0 pb-0',
+  },
+  {
+    name: '备注',
+    value: 'notes',
+    icon: MdNotes,
+    component: JobNotes,
+    mainCss: 'pt-24 pb-4',
+  },
+  {
+    name: '插件',
+    value: 'plugin',
+    icon: MdExtension,
+    component: JobPlugin,
+    mainCss: 'pt-[80px] px-0 pb-0',
+    // px-0 loses to the container's own sm:px-4, the plugin gets the full width
+    mainStyle: { paddingLeft: 0, paddingRight: 0 },
+  },
+];
+
+export default function JobPage({ params }: { params: { jobID: string } }) {
+  const usableParams = use(params as any) as { jobID: string };
+  const jobID = usableParams.jobID;
+  const { job, status, refreshJob } = useJob(jobID, 5000);
+  const [pageKey, setPageKey] = useState<PageKey>('overview');
+  // the job's extension package ships a plugin.tsx; show its tab
+  const plugin = useJobPlugin(job, true);
+
+  const page = pages.find(p => p.value === pageKey);
+
+  const jobType = job?.job_type || 'unknown';
+
+  let title = `任务：${job?.name || '加载中...'}`;
+  if (jobType === 'caption') {
+    title = `描述中：${job?.job_ref || '加载中...'}`;
+  }
+  if (jobType === 'inference') {
+    title = `推理引擎：${job?.name || '加载中...'}`;
+  }
+
+  return (
+    <>
+      {/* Fixed top bar */}
+      <TopBar>
+        <div className="flex-shrink-0">
+          <Button className="text-gray-500 dark:text-gray-300 pl-0 pr-1 sm:px-3 mt-1" onClick={() => redirect('/jobs')}>
+            <FaChevronLeft />
+          </Button>
+        </div>
+        <div className="min-w-0 flex-shrink">
+          <h1 className="text-base sm:text-lg truncate">{title}</h1>
+        </div>
+        <div className="flex-1"></div>
+        {job && (
+          <JobActionBar
+            job={job}
+            onRefresh={refreshJob}
+            hideView
+            afterDelete={() => {
+              redirect('/jobs');
+            }}
+            autoStartQueue={true}
+          />
+        )}
+      </TopBar>
+      <MainContent className={page?.mainCss} style={page?.mainStyle}>
+        {status === 'loading' && job == null && <p>加载中...</p>}
+        {status === 'error' && job == null && <p>获取任务出错</p>}
+        {job && (
+          <>
+            {pages.map(page => {
+              const Component = page.component;
+              return page.value === pageKey ? <Component key={page.value} job={job} /> : null;
+            })}
+          </>
+        )}
+      </MainContent>
+      <div className="bg-gray-800 absolute top-12 left-0 w-full h-8 flex items-center px-0 sm:px-2 text-sm sm:overflow-x-auto whitespace-nowrap">
+        {pages.map(page => {
+          if (page.jobTypes && !page.jobTypes.includes(jobType)) {
+            return null;
+          }
+          if (page.value === 'plugin' && !plugin) {
+            return null;
+          }
+          const name = page.value === 'plugin' ? plugin?.info.name || page.name : page.name;
+          return (
+            <Button
+              key={page.value}
+              onClick={() => setPageKey(page.value)}
+              className={`flex-1 sm:flex-initial justify-center px-2 sm:px-4 py-1 h-8 flex items-center gap-1.5 sm:flex-shrink-0 ${page.value === pageKey ? 'bg-gray-300 dark:bg-gray-700 text-white' : ''}`}
+            >
+              <page.icon className="text-sm" />
+              <span className="hidden sm:inline">{name}</span>
+            </Button>
+          );
+        })}
+        {page?.menuItem && (
+          <>
+            <div className="hidden sm:block flex-grow"></div>
+            <page.menuItem job={job} />
+          </>
+        )}
+      </div>
+    </>
+  );
+}
